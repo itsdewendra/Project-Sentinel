@@ -1,205 +1,212 @@
-# Project Sentinel 🛡️
+# Project Sentinel
 
-> **Advanced Identity Threat Detection & Session Management System**
+> [!IMPORTANT]
+> **Project Status — Discontinued / No Longer Hosted:**
+> Project Sentinel's hosted web application and backend services have been permanently shut down (`project-sentinel` on Vercel is offline). This repository is maintained with updated dependencies and Node.js engine alignment for local reference only.
 
-![Status](https://img.shields.io/badge/Status-Production%20Ready-success)
-![Security](https://img.shields.io/badge/Security-Paranoid%20Mode-red)
-![Stack](https://img.shields.io/badge/Stack-MERN%20%2B%20Redis-blue)
-
-**Sentinel** is not just a dashboard; it is a full-stack security engine designed to detect anomalies, prevent session hijacking, and manage user identity at scale. It implements "high-grade" security heuristics including **Impossible Travel Detection**, **Device Fingerprinting**, and **Stateful JWT Management**.
+Identity threat detection and stateful session management system built with TypeScript, Express 5, React 19, MongoDB, Redis, and BullMQ. Project Sentinel evaluates anomalous logins using device fingerprinting, impossible-travel velocity scoring, adaptive MFA challenges, and per-user session concurrency limits.
 
 ---
 
 ## Table of Contents
-- [The Problem Space](#-the-problem-space)
-- [The Solution Architecture](#-the-solution-architecture)
-- [Key Security Features](#-key-security-features)
-- [Tech Stack](#-tech-stack)
-- [System Design & Decisions](#-system-design--decisions)
-- [Installation & Setup](#-installation--setup)
-- [Environment Variables](#-environment-variables)
-- [API Overview](#-api-overview)
+
+- [Architecture](#architecture)
+- [Core Security Capabilities](#core-security-capabilities)
+- [Technology Stack](#technology-stack)
+- [Prerequisites](#prerequisites)
+- [Configuration and Environment Variables](#configuration-and-environment-variables)
+- [Build and Run Locally](#build-and-run-locally)
+- [API Reference](#api-reference)
+- [Screenshots](#screenshots)
+- [License](#license)
 
 ---
 
-## The Problem Space
+## Architecture
 
-In modern web applications, standard JWT authentication is insufficient against sophisticated attacks.
-1.  **Session Hijacking:** If a cookie is stolen, attackers can impersonate users indefinitely.
-2.  **Concurrent Abuse:** Users sharing accounts or attackers opening hundreds of sessions.
-3.  **Database Bottlenecks:** Tracking "Last Active" timestamps on every request kills database I/O at scale (millions of requests).
-4.  **Implicit Trust:** Traditional systems trust the token regardless of context (IP, Device, Location).
+Project Sentinel combines a persistent MongoDB audit store with a low-latency Redis speed layer for session validation, IP/device velocity tracking, and OTP challenge storage, while offloading security notification emails to a BullMQ background worker.
 
----
-
-## The Solution Architecture
-
-Sentinel implements a **Hybrid Database Architecture** to solve these problems without compromising performance.
-
-1.  **MongoDB (Source of Truth):** Stores permanent user data, session logs, and audit trails.
-2.  **Upstash Redis (Speed Layer):** Handles high-velocity writes (Rate Limiting, Session Caching, OTPs) to offload the primary database.
-
-### Core Workflows
-*   **The Paranoid Guard:** Every request is cross-referenced against a cached session state. If the **Device Fingerprint** changes mid-session, access is instantly revoked.
-*   **Velocity Checks:** The system calculates the physical speed required to move between two login IP locations. If > 800km/h, it triggers an **Impossible Travel** alert.
-*   **Smart Retention:** We keep the last 5 active sessions per user. Older sessions are automatically pruned via a smart "Overflow" logic and MongoDB TTL indexes.
-
----
-
-## Key Security Features
-
-### 1. Device Fingerprinting & Hijack Prevention
-We generate a cryptographic hash based on the client's `User-Agent`, `Screen Resolution`, `Timezone`, `Language`, and other headers.
-*   **Logic:** `Hash(UA + IP + ClientFingerprint)`.
-*   **Action:** If a valid JWT is presented from a device with a mismatched fingerprint, the session is immediately revoked and marked as **Suspicious**.
-
-### 2. Impossible Travel Detection
-*   **Mechanism:** Sentinel tracks the `GeoLocation` of the last known request.
-*   **Math:** Calculates the Haversine distance between `IP_A` and `IP_B` divided by the time difference.
-*   **Result:** If speed > 800 km/h, the account is flagged, and the user receives a critical security alert email.
-
-### 3. Session Concurrency Control
-*   **Limit:** Users are limited to **3 active devices**.
-*   **Enforcement:** If a user tries to login on a 4th device, the system **blocks the login** and sends an email containing secure, time-limited links (2 mins) to revoke old sessions remotely. This prevents unauthorized device evictions.
-
-### 4. Adaptive MFA (Risk-Based Auth)
-Login is not binary. We calculate a **Risk Score** (0-100) for every attempt.
-*   New Device: +30 Risk
-*   New IP (Velocity Check): +80 Risk
-*   Geo Jump: +50 Risk
-*   **Threshold:** If Score > 40, the user enters a "Challenged" state and must verify via OTP sent to email.
-
-### 5. Backward Compatibility (Legacy Migration)
-*   **Scenario:** Implementing Sentinel on an existing user base.
-*   **Solution:** The middleware detects legacy JWTs (missing session IDs). It performs a **Just-In-Time (JIT) Migration**, creating a tracked session object on the fly without logging the user out.
-
----
-
-## Tech Stack
-
-### Frontend (`/client`)
-*   **Framework:** React 19 (Vite)
-*   **Language:** TypeScript
-*   **Styling:** Tailwind CSS (Dark Mode UI)
-*   **State Management:** Zustand (Persisted Store)
-*   **HTTP Client:** Axios (with Interceptors)
-*   **UI Components:** Lucide React, Sonner (Toasts)
-
-### Backend (`/server`)
-*   **Runtime:** Node.js + Express
-*   **Language:** TypeScript
-*   **Database:** MongoDB (Mongoose) + Redis (IOredis)
-*   **Queues:** BullMQ (for email offloading)
-*   **Security:** `bcryptjs`, `jsonwebtoken`, `express-rate-limit`
-*   **Logging:** Pino (Structured Logging)
-
----
-
-## System Design & Decisions
-
-### Why Redis + Mongo?
-Updating `lastActiveAt` in MongoDB on every API hit is expensive.
-*   **Optimization:** We verify sessions against Redis (1ms latency).
-*   **Write-Back:** We only write updates to MongoDB once every 15 minutes (Throttling) or if critical metadata (IP) changes.
-
-### The "Super Admin" Role
-The system includes a hardcoded `SUPER_ADMIN_EMAIL` in the environment variables.
-*   This user cannot be deleted or demoted.
-*   Only this user can promote others to Admin status.
-*   Admins have a dashboard to view global user risks and revoke sessions.
-
----
-
-## Installation & Setup
-
-### Prerequisites
-*   Node.js v18+
-*   MongoDB Instance (Atlas or Local)
-*   Redis Instance (Upstash or Local)
-
-### 1. Clone the Repository
-```bash
-https://github.com/devendrasuryavanshi/Project-Sentinel
-cd sentinel
+```mermaid
+flowchart LR
+    Browser["React 19 SPA (client/)"] -->|"/api/* (Credentials / Cookies)"| Express["Express 5 API (server/)"]
+    Express -->|"Rate Limit + Fingerprint + JWT"| Auth["Auth & Risk Pipeline"]
+    Auth -->|"Fast Session Cache & OTPs"| Redis[("Redis")]
+    Auth -->|"Users & Session Audit Trail"| Mongo[("MongoDB")]
+    Auth -->|"Security Alerts & OTPs"| BullMQ["BullMQ EmailQueue + Worker"]
+    BullMQ -->|"Nodemailer SMTP"| SMTP["Email Provider"]
 ```
 
-### 2. Backend Setup
+---
+
+## Core Security Capabilities
+
+- **Device Fingerprinting and Hijack Prevention**: Combines an HTTP-only `clientFingerprint` cookie with normalized request attributes (`User-Agent`, browser/OS parser output, `Accept-Language`, `Accept-Encoding`, viewport/timezone headers, and request IP) into a SHA-256 fingerprint. Mid-session fingerprint mismatches revoke the session, flag `isSuspicious: true`, and dispatch an alert email.
+- **Impossible Travel Detection**: Resolves IP geolocation (`geo.utils.ts`) and computes Haversine travel speed across consecutive requests. Movement exceeding `800 km/h` triggers a critical security alert and elevates the user's risk score.
+- **Session Concurrency Cap (Max 3 Active Sessions)**: Blocks a 4th concurrent login (`HTTP 403`) and emails single-use, 2-minute scoped JWT revocation links (`/api/user/auth/revoke-via-email?token=...`) so older sessions can be terminated.
+- **Adaptive Risk-Based MFA**: Scores logins across IP velocity (`+80`), fingerprint velocity (`+80`), unseen device (`+30`), country geo-jump (`+50`), impossible travel (`+100`), and elevated stored user risk (`+60`). Scores exceeding `40` (or unverified accounts) require a 6-digit Redis-backed OTP challenge bound to IP and fingerprint.
+- **Just-in-Time Legacy Token Migration**: Legacy JWTs lacking `sessionId` are migrated transparently to tracked session documents during authentication without forcing user logouts.
+- **Redis-First Activity Caching**: Validates active sessions against Redis (`refresh:<hash>`, 15-minute sliding TTL capped by refresh expiry) and throttles MongoDB `lastActiveAt` write-backs to 5-minute intervals or IP changes.
+
+---
+
+## Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| Frontend (`client/`) | React 19, TypeScript 5.9, Vite 7, Tailwind CSS 4, Zustand 5, React Router 7, Axios, Lucide React, Sonner |
+| Backend (`server/`) | Node.js, Express 5, TypeScript 5.9, `bcryptjs`, `jsonwebtoken`, `express-rate-limit`, `ua-parser-js`, Pino |
+| Data and Queues | MongoDB (Mongoose 9), Redis (`ioredis` 5), BullMQ 5, Nodemailer 10 |
+
+---
+
+## Prerequisites
+
+- **Node.js**: Version `20.0.0` or higher (`engines.node >= 20.0.0`).
+- **npm**: Version `10+`.
+- **MongoDB**: Local MongoDB server or MongoDB Atlas cluster.
+- **Redis**: Local Redis server or Upstash Redis instance.
+- **SMTP Credentials**: Gmail App Password or SMTP credentials for delivering OTP and security alert emails.
+
+---
+
+## Configuration and Environment Variables
+
+Copy the environment templates before running locally:
+
 ```bash
+cp server/.env.example server/.env
+cp client/.env.example client/.env
+```
+
+### Server Environment (`server/.env`)
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `PORT` | Optional | `5000` | Express server listening port. |
+| `NODE_ENV` | Optional | `development` | Runtime environment (`development` or `production`). |
+| `MONGO_URI` | Yes | - | MongoDB connection URI. |
+| `REDIS_URL` | Yes | - | Redis / Upstash connection URI (`rediss://...` or `redis://...`). |
+| `JWT_SECRET` | Yes | - | Secret for signing access tokens and email revocation tokens. |
+| `JWT_REFRESH_SECRET` | Yes | - | Secret reserved for refresh token configuration. |
+| `SALT` | Yes | - | Bcrypt salt rounds or pre-generated bcrypt salt string. |
+| `EMAIL_USER` | Yes | - | SMTP sender email address for OTP and security alert emails. |
+| `EMAIL_PASS` | Yes | - | SMTP password or Gmail App Password. |
+| `CLIENT_URL` | Optional | `http://localhost:5173` | Allowed frontend origin for CORS (`credentials: true`). |
+| `API_URL` | Optional | `http://localhost:5000/api` | Public API base URL used in email revocation links. |
+| `SUPER_ADMIN_EMAIL` | Optional | - | Designated email permitted to promote or demote admin roles via `/api/admin/users/:userId/role`. |
+
+### Client Environment (`client/.env`)
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `VITE_API_BASE_URL` | Optional | `http://localhost:5000/api` | Backend API base URL consumed by the Axios client. |
+
+---
+
+## Build and Run Locally
+
+Install dependencies and build both workspaces:
+
+```bash
+# Backend
 cd server
 npm install
+npm run build
 
-# Create .env file (see below)
-npm run dev
-```
-
-### 3. Frontend Setup
-```bash
-cd client
+# Frontend
+cd ../client
 npm install
+npm run build
+```
+
+Run locally in development mode:
+
+```bash
+# Terminal 1 (Server on http://localhost:5000)
+cd server
+npm run dev
+
+# Terminal 2 (Client on http://localhost:5173)
+cd client
 npm run dev
 ```
 
-The app will be available at `http://localhost:5173`.
+---
+
+## API Reference
+
+### Authentication (`/api/user/auth`)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/user/auth/register` | Creates user account, hashes password, and sends email verification OTP. |
+| `POST` | `/api/user/auth/login` | Evaluates login risk, challenges via OTP if required, or issues session cookies. |
+| `POST` | `/api/user/auth/logout` | Deactivates current session in MongoDB/Redis and clears auth cookies. |
+| `GET` | `/api/user/auth/revoke-via-email` | Revokes an active session using a 2-minute scoped email token. |
+
+### User Profile (`/api/user`)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/user/me` | Returns authenticated user identity (`email`, `role`). |
+| `GET` | `/api/user/profile` | Returns user risk summary, current session, and other active sessions. |
+| `GET` | `/api/user/sessions/history` | Returns up to 100 inactive and revoked sessions. |
+| `DELETE` | `/api/user/sessions` | Revokes a specified session owned by the authenticated user. |
+| `DELETE` | `/api/user/sessions/others` | Signs out all active sessions except the current session. |
+
+### Admin (`/api/admin`, Requires `admin` Role)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/admin/users` | Lists paginated users sorted by risk score and creation time with active session counts. |
+| `GET` | `/api/admin/users/:userId/sessions` | Inspects active or historical sessions for a target user. |
+| `PATCH` | `/api/admin/users/:userId/role` | Promotes or demotes a user (`SUPER_ADMIN_EMAIL` only). |
+| `DELETE` | `/api/admin/users/:userId/sessions` | Force-revokes all active sessions for a non-admin user. |
+| `DELETE` | `/api/admin/sessions/:sessionId` | Revokes a single non-admin session. |
 
 ---
 
-## Environment Variables
+## Screenshots
 
-Create a `.env` file in the `server` directory:
+<table>
+  <tr>
+    <td align="center">
+      <a href="docs/images/home.png"><img src="docs/images/home.png" width="420" alt="Landing Page" /></a><br />
+      <strong>Landing Page</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/login.png"><img src="docs/images/login.png" width="420" alt="Sentinel Access Login" /></a><br />
+      <strong>Login Portal</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="docs/images/register.png"><img src="docs/images/register.png" width="420" alt="Account Registration" /></a><br />
+      <strong>Registration</strong>
+    </td>
+    <td align="center">
+      <a href="docs/images/profile.png"><img src="docs/images/profile.png" width="420" alt="Security Profile and Sessions" /></a><br />
+      <strong>Security Profile &amp; Active Sessions</strong>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <a href="docs/images/admin.png"><img src="docs/images/admin.png" width="640" alt="Admin Console Risk & Session Monitoring" /></a><br />
+      <strong>Admin Console (Risk Scoring &amp; Session Inspection)</strong>
+    </td>
+  </tr>
+</table>
 
-```env
-# Server Config
-PORT=5000
-NODE_ENV=development
-
-# Database
-MONGO_URI=mongodb+srv://<user>:<pass>@cluster.mongodb.net/Sentinel
-REDIS_URL=rediss://default:<pass>@<host>:6379
-
-# Security Secrets (Use strong random strings)
-JWT_SECRET=your_super_secret_access_key
-JWT_REFRESH_SECRET=your_super_secret_refresh_key
-SALT=$2b$12$your_bcrypt_salt
-
-# Email Service (Gmail or SMTP)
-EMAIL_USER=your_email@gmail.com
-EMAIL_PASS=your_app_specific_password
-
-# URLs
-CLIENT_URL=http://localhost:5173
-API_URL=http://localhost:5000/api
-
-# Permissions
-SUPER_ADMIN_EMAIL=admin@sentinel.com
-```
+| Screen | Asset Path | Description |
+| :--- | :--- | :--- |
+| Landing Page | [docs/images/home.png](docs/images/home.png) | Dark-mode hero landing view with entry CTAs |
+| Login Portal | [docs/images/login.png](docs/images/login.png) | Credential authentication entry supporting adaptive OTP challenge |
+| Registration | [docs/images/register.png](docs/images/register.png) | New account sign-up preceding email OTP verification |
+| Security Profile | [docs/images/profile.png](docs/images/profile.png) | User risk score badge, current/other active sessions, and inactive/revoked history |
+| Admin Console | [docs/images/admin.png](docs/images/admin.png) | User risk monitoring table with expanded per-user active &amp; suspicious sessions |
 
 ---
 
-## API Overview
+## License
 
-### Authentication
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `POST` | `/api/user/auth/login` | Login with risk evaluation. Returns cookie. |
-| `POST` | `/api/user/auth/register` | Create account (requires email OTP verification). |
-| `POST` | `/api/user/auth/logout` | Revokes current session (Redis + Mongo). |
-| `GET` | `/api/user/auth/revoke-via-email` | Endpoint for email links to kill sessions. |
-
-### User Profile
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/user/profile` | Get user info + list of active sessions. |
-| `GET` | `/api/user/sessions/history` | Get historical/inactive sessions. |
-| `DELETE` | `/api/user/sessions` | Revoke a specific session. |
-| `DELETE` | `/api/user/sessions/others` | "Panic Button" - Sign out all other devices. |
-
-### Admin (Protected)
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/admin/users` | List all users with pagination & risk scores. |
-| `PATCH` | `/api/admin/users/:id/role` | Promote/Demote user (Super Admin only). |
-| `DELETE` | `/api/admin/users/:id/sessions` | Force sign-out a user entirely. |
-
----
-
-**Built with ❤️ by Devendra Suravanshi.**
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details. Maintained by [Devendra Suryavanshi](https://github.com/itsdewendra).
